@@ -175,6 +175,10 @@ For MCP servers running as local executables with custom commands.
    - Copy the CLI commands for terminal installation
    - Export a complete "Getting Started" README section with installation instructions for all IDEs
 
+Import an existing MCP configuration by uploading a JSON file or pasting JSON on the MCP page. When `servers` or `mcpServers` contains multiple entries, choose one or more servers to preview and export; use **Select imported servers** to change the selection. The existing form remains available via **Return to form**. A single-server import continues to populate the form.
+
+Imports are processed locally. Password input values supplied in the imported `inputs` are replaced with prompt references in the generated output. Review the preview before sharing: other configuration values are preserved and may also contain sensitive information.
+
 ### Extension Badges
 1. **Search or Enter Extension**: Search the VS Code Marketplace or paste an extension URL/ID
 2. **Generate Badges**: Automatically creates badges for both VS Code and VS Code Insiders
