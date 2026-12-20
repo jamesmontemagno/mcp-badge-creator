@@ -1055,6 +1055,15 @@ function MCP() {
     return url.replace(/\(/g, '%28').replace(/\)/g, '%29');
   }
 
+  const renderBadgePreview = (markdown: string, name?: string) =>
+    markdown.split('\n').map((line, index) => {
+      const match = line.match(/\[!\[.*?\]\((.*?)\)\]\((.*?)\)/);
+      if (!match ||
+          !/^https:\/\/(?:img\.shields\.io|block\.github\.io|files\.lmstudio\.ai)\//.test(match[1]) ||
+          !/^https:\/\/(?:vscode\.dev|insiders\.vscode\.dev|vs-open\.link|cursor\.com|block\.github\.io|lmstudio\.ai)\//.test(match[2])) return null;
+      return <a key={index} href={match[2]} target="_blank" rel="noopener noreferrer"><img src={match[1]} alt={name ? `Install ${name}` : 'badge'} /></a>;
+    });
+
   const generateMarkdown = (entry?: SelectedMCPConfigImportServer): string => {
     const name = entry?.name ?? serverName;
     if (!name) return '';
@@ -2343,10 +2352,7 @@ function MCP() {
                     <div className="preview" key={entry.name}>
                       <h3>{entry.name}</h3>
                       <div className="badge-preview">
-                        {generateMarkdown(entry).split('\n').map((line, index) => {
-                          const match = line.match(/\[!\[.*?\]\((.*?)\)\]\((.*?)\)/);
-                          return match ? <a key={index} href={match[2]} target="_blank" rel="noopener noreferrer"><img src={match[1]} alt={`Install ${entry.name}`} /></a> : null;
-                        })}
+                        {renderBadgePreview(generateMarkdown(entry), entry.name)}
                       </div>
                       <pre><code>{generateMarkdown(entry)}</code></pre>
                     </div>
@@ -2360,10 +2366,7 @@ function MCP() {
                   <div className="preview">
                     <h3>Preview</h3>
                     <div className="badge-preview">
-                      {markdown.split('\n').map((line, index) => {
-                        const match = line.match(/\[!\[.*?\]\((.*?)\)\]\((.*?)\)/);
-                        return match ? <a key={index} href={match[2]} target="_blank" rel="noopener noreferrer"><img src={match[1]} alt="badge" /></a> : null;
-                      })}
+                      {renderBadgePreview(markdown)}
                     </div>
                   </div>
 
