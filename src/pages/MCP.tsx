@@ -2,6 +2,8 @@ import { useState } from 'react'
 import styles from './MCP.module.css'
 import MCPSearchDropdown from '../components/MCPSearchDropdown'
 import { parseRuntimeConfig } from '../utils/mcpRegistryApi'
+import { parseMCPConfigImport, selectMCPConfigImportServer } from '../utils/mcpConfigImport'
+import type { ParsedMCPConfigImport, SelectedMCPConfigImportServer } from '../utils/mcpConfigImport'
 import type { MCPSearchResult } from '../utils/mcpRegistryApi'
 import RequestBadge from '../components/RequestBadge'
 import { useBadgeTheme } from '../BadgeThemeContext'
@@ -85,6 +87,7 @@ function MCP() {
   const [uvxPackage, setUvxPackage] = useState('')
   const [uvxFrom, setUvxFrom] = useState('')
   const [dnxPackage, setDnxPackage] = useState('')
+  const [importedArgs, setImportedArgs] = useState<{ type: ConfigType; args: string[] } | null>(null)
   // Badge generation platforms
   const [includeVSCode, setIncludeVSCode] = useState(true)
   const [includeVSCodeInsiders, setIncludeVSCodeInsiders] = useState(true)
@@ -147,6 +150,10 @@ function MCP() {
   // Import modal state
   const [showImportModal, setShowImportModal] = useState(false)
   const [importJsonText, setImportJsonText] = useState('')
+  const [pendingImport, setPendingImport] = useState<ParsedMCPConfigImport | null>(null)
+  const [importedConfig, setImportedConfig] = useState<ParsedMCPConfigImport | null>(null)
+  const [selectedServerNames, setSelectedServerNames] = useState<string[]>([])
+  const [pendingServerNames, setPendingServerNames] = useState<string[]>([])
   
   // Search registry state
   const [showSearchModal, setShowSearchModal] = useState(false)
@@ -293,6 +300,10 @@ function MCP() {
         break;
     }
 
+    if (importedArgs?.type === configType) {
+      config.args = importedArgs.args;
+    }
+
     Object.entries(customRootResult.properties).forEach(([key, value]) => {
       config[key] = value;
     });
@@ -342,30 +353,19 @@ function MCP() {
     return { properties, error: null }
   }
 
-  const encodeConfig = (config: MCPConfig): string => {
+  const encodeConfig = (config: MCPConfig | ConfigWithInputs): string => {
     return encodeURIComponent(JSON.stringify(config));
   }
 
-  // Helper function to get config for badge URLs
-  // VS Code badge URLs expect just the server config (no wrapper)
-  const getConfigForBadge = () => {
-    return generateConfig();
-  }
-  
-  // Helper function to get inputs array for badge URLs
-  const getInputsForBadge = () => {
-    const fullConfig = generateFullConfig();
-    return fullConfig.inputs || [];
-  }
-
-  const generateCliCommand = (isInsiders: boolean = false): string => {
-    const fullConfig = generateFullConfig();
+  const generateCliCommand = (isInsiders: boolean = false, entry?: SelectedMCPConfigImportServer): string => {
+    const fullConfig = entry ? { servers: { [entry.name]: entry.config }, inputs: entry.inputs } : generateFullConfig();
+    const name = entry?.name ?? serverName;
     
     // CLI command requires the server config with inputs at root level
     // Extract the server config from the servers wrapper
-    const serverConfig = fullConfig.servers[serverName];
+    const serverConfig = fullConfig.servers[name];
     const cliConfig = {
-      name: serverName,
+      name,
       ...serverConfig,
       ...(fullConfig.inputs && fullConfig.inputs.length > 0 ? { inputs: fullConfig.inputs } : {})
     };
@@ -430,32 +430,32 @@ function MCP() {
     }
   }
 
-  const generateGitHubCopilotCodingAgentConfig = () => {
-    const baseConfig = generateConfig();
+  const generateGitHubCopilotCodingAgentConfig = (entry?: SelectedMCPConfigImportServer) => {
+    const baseConfig = entry?.config ?? generateConfig();
     
     // GitHub Copilot Coding Agent uses "mcpServers" instead of "servers"
     // and adds a "tools" field with ["*"] to select all tools
     const copilotConfig = {
       ...baseConfig,
-      type: configType === 'http' ? 'remote' : 'local',
+      type: (entry ? !!baseConfig.url : configType === 'http') ? 'remote' : 'local',
       tools: ['*'] as string[]
     };
 
     return {
       mcpServers: {
-        [serverName]: copilotConfig
+        [entry?.name ?? serverName]: copilotConfig
       }
     };
   }
 
-  const generateGitHubCopilotCLIConfig = () => {
-    const baseConfig = generateConfig();
+  const generateGitHubCopilotCLIConfig = (entry?: SelectedMCPConfigImportServer) => {
+    const baseConfig = entry?.config ?? generateConfig();
 
     return {
       mcpServers: {
-        [serverName]: {
+        [entry?.name ?? serverName]: {
           ...baseConfig,
-          type: configType === 'http' ? 'http' : 'local',
+          type: (entry ? !!baseConfig.url : configType === 'http') ? 'http' : 'local',
           tools: ['*'] as string[]
         }
       }
@@ -463,6 +463,7 @@ function MCP() {
   }
 
   const addDynamicArg = () => {
+    setImportedArgs(null);
     setDynamicArgs(prev => ({
       ...prev,
       [configType]: [...(prev[configType] || []), { flag: '', value: '' }]
@@ -470,6 +471,7 @@ function MCP() {
   }
 
   const removeDynamicArg = (index: number) => {
+    setImportedArgs(null);
     setDynamicArgs(prev => ({
       ...prev,
       [configType]: (prev[configType] || []).filter((_, i) => i !== index)
@@ -477,6 +479,7 @@ function MCP() {
   }
 
   const updateDynamicArg = (index: number, flag: string, value: string) => {
+    setImportedArgs(null);
     setDynamicArgs(prev => ({
       ...prev,
       [configType]: (prev[configType] || []).map((arg, i) =>
@@ -486,6 +489,7 @@ function MCP() {
   }
 
   const addDynamicEnvVar = () => {
+    if (configType === 'docker') setImportedArgs(null);
     setDynamicEnv(prev => ({
       ...prev,
       [configType]: [...(prev[configType] || []), { key: '', value: '', password: false }]
@@ -493,6 +497,7 @@ function MCP() {
   }
 
   const removeDynamicEnvVar = (index: number) => {
+    if (configType === 'docker') setImportedArgs(null);
     setDynamicEnv(prev => ({
       ...prev,
       [configType]: (prev[configType] || []).filter((_, i) => i !== index)
@@ -500,6 +505,7 @@ function MCP() {
   }
 
   const updateDynamicEnvVar = (index: number, key: string, value: string, password: boolean, inputName?: string, inputDescription?: string) => {
+    if (configType === 'docker') setImportedArgs(null);
     setDynamicEnv(prev => ({
       ...prev,
       [configType]: (prev[configType] || []).map((env, i) =>
@@ -559,6 +565,9 @@ function MCP() {
       return;
     }
 
+    setImportedConfig(null);
+    setSelectedServerNames([]);
+    setImportedArgs(null);
     // Reset basic fields
     setServerName('');
     setConfigType('http');
@@ -624,9 +633,6 @@ function MCP() {
 
   const parseAndImportConfig = (content: string) => {
     try {
-      // Reset form before importing new configuration
-      resetForm();
-      
       const parsed = JSON.parse(content);
       
       // Extract server configuration
@@ -656,6 +662,13 @@ function MCP() {
         return false;
       }
 
+      setDynamicArgs({ http: [], docker: [], local: [], npx: [], uvx: [], dnx: [] });
+      setDynamicEnv({ http: [], docker: [], local: [], npx: [], uvx: [], dnx: [] });
+      setHttpHeaders([]);
+      setStandaloneInputs([]);
+      setUvxFrom('');
+      setImportedArgs(null);
+
       // Set server name
       setServerName(extractedServerName || 'imported-server');
 
@@ -670,7 +683,7 @@ function MCP() {
       setCustomRootProperties(importedCustomRootProperties);
 
       // Detect configuration type and populate fields
-      if (serverConfig.type === 'http') {
+      if (serverConfig.url) {
         setConfigType('http');
         setServerUrl(serverConfig.url || '');
         
@@ -696,11 +709,16 @@ function MCP() {
       } else if (serverConfig.command) {
         // STDIO server
         const cmd = serverConfig.command;
+        const importedType: ConfigType = cmd === 'npx' || cmd === 'uvx' || cmd === 'dnx' || cmd === 'docker' ? cmd : 'local';
+        if (serverConfig.args) setImportedArgs({ type: importedType, args: serverConfig.args });
         
         // Detect type based on command
         if (cmd === 'npx') {
           setConfigType('npx');
-          setNpxPackage(serverConfig.args?.[1] || '');
+          const args = serverConfig.args || [];
+          const packageIndex = args[0] === '-y' ? 1 : 0;
+          setNpxPackage(args[packageIndex] || '');
+          setDynamicArgs(prev => ({ ...prev, npx: args.slice(packageIndex + 1).map(flag => ({ flag, value: '' })) }));
         } else if (cmd === 'uvx') {
           setConfigType('uvx');
           const args = serverConfig.args || [];
@@ -711,9 +729,12 @@ function MCP() {
           } else {
             setUvxPackage(args[0] || '');
           }
+          const packageIndex = fromIndex !== -1 ? fromIndex + 2 : 0;
+          setDynamicArgs(prev => ({ ...prev, uvx: args.slice(packageIndex + 1).map(flag => ({ flag, value: '' })) }));
         } else if (cmd === 'dnx') {
           setConfigType('dnx');
           setDnxPackage(serverConfig.args?.[0] || '');
+          setDynamicArgs(prev => ({ ...prev, dnx: (serverConfig.args || []).slice(1).filter((arg, index) => index !== 0 || arg !== '--yes').map(flag => ({ flag, value: '' })) }));
         } else if (cmd === 'docker') {
           setConfigType('docker');
           const args = serverConfig.args || [];
@@ -843,7 +864,7 @@ function MCP() {
           });
           setDynamicEnv(prev => ({
             ...prev,
-            [configType]: envList
+            [importedType]: envList
           }));
         }
       }
@@ -889,11 +910,34 @@ function MCP() {
 
       return true;
       
-    } catch (error) {
-      console.error('Error parsing config:', error);
+    } catch {
       alert('Error parsing configuration. Please check the JSON format.');
       return false;
     }
+  }
+
+  const beginImport = (content: string) => {
+    const parsed = parseMCPConfigImport(content);
+    if (!parsed) {
+      alert('Could not parse configuration. Please check the JSON format and ensure it contains a server.');
+      return;
+    }
+
+    setShowImportModal(false);
+    setImportJsonText('');
+    if (parsed.servers.length === 1) {
+      const selected = selectMCPConfigImportServer(parsed, parsed.servers[0].name);
+      if (selected && parseAndImportConfig(JSON.stringify({
+        servers: { [selected.name]: selected.config },
+        inputs: parsed.inputs
+      }))) {
+        setImportedConfig(null);
+        setSelectedServerNames([]);
+      }
+      return;
+    }
+    setPendingImport(parsed);
+    setPendingServerNames([]);
   }
 
   const handleImportConfig = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -903,9 +947,7 @@ function MCP() {
     const reader = new FileReader();
     reader.onload = (e) => {
       const content = e.target?.result as string;
-      if (parseAndImportConfig(content)) {
-        alert('Configuration imported successfully!');
-      }
+      beginImport(content);
     };
 
     reader.readAsText(file);
@@ -918,14 +960,13 @@ function MCP() {
       return;
     }
 
-    if (parseAndImportConfig(importJsonText)) {
-      alert('Configuration imported successfully!');
-      setShowImportModal(false);
-      setImportJsonText('');
-    }
+    beginImport(importJsonText);
   }
 
   const handleSelectMCPServer = (server: MCPSearchResult) => {
+    setImportedConfig(null)
+    setSelectedServerNames([])
+    setImportedArgs(null)
     // Set server name
     setServerName(server.name || server.id)
     
@@ -1014,31 +1055,41 @@ function MCP() {
     return url.replace(/\(/g, '%28').replace(/\)/g, '%29');
   }
 
-  const generateMarkdown = (): string => {
-    if (!serverName) return '';
-    if (getCustomRootPropertiesResult().error) return '';
+  const renderBadgePreview = (markdown: string, name?: string) =>
+    markdown.split('\n').map((line, index) => {
+      const match = line.match(/\[!\[.*?\]\((.*?)\)\]\((.*?)\)/);
+      if (!match ||
+          !/^https:\/\/(?:img\.shields\.io|block\.github\.io|files\.lmstudio\.ai)\//.test(match[1]) ||
+          !/^https:\/\/(?:vscode\.dev|insiders\.vscode\.dev|vs-open\.link|cursor\.com|block\.github\.io|lmstudio\.ai)\//.test(match[2])) return null;
+      return <a key={index} href={match[2]} target="_blank" rel="noopener noreferrer"><img src={match[1]} alt={name ? `Install ${name}` : 'badge'} /></a>;
+    });
+
+  const generateMarkdown = (entry?: SelectedMCPConfigImportServer): string => {
+    const name = entry?.name ?? serverName;
+    if (!name) return '';
+    if (!entry && getCustomRootPropertiesResult().error) return '';
     
-    const fullConfig = generateFullConfig();
+    const fullConfig = entry ? { inputs: entry.inputs } : generateFullConfig();
     const configForBadge: ConfigWithInputs = {
-      ...generateConfig(),
+      ...(entry?.config ?? generateConfig()),
       ...(fullConfig.inputs && fullConfig.inputs.length > 0 ? { inputs: fullConfig.inputs } : {})
     };
     const badges: string[] = [];
 
     if (includeVSCode) {
-      badges.push(generateVSCodeBadge(serverName, configForBadge, badgeText, badgeTheme));
+      badges.push(generateVSCodeBadge(name, configForBadge, badgeText, badgeTheme));
     }
 
     if (includeVSCodeInsiders) {
-      badges.push(generateVSCodeInsidersBadge(serverName, configForBadge, badgeText, badgeTheme));
+      badges.push(generateVSCodeInsidersBadge(name, configForBadge, badgeText, badgeTheme));
     }
 
     if (includeVisualStudio) {
-      badges.push(generateVisualStudioBadge(serverName, configForBadge, badgeText, badgeTheme));
+      badges.push(generateVisualStudioBadge(name, configForBadge, badgeText, badgeTheme));
     }
 
     if (includeCursor) {
-      badges.push(generateCursorBadge(serverName, configForBadge, badgeText, badgeTheme));
+      badges.push(generateCursorBadge(name, configForBadge, badgeText, badgeTheme));
     }
 
     if (includeGoose) {
@@ -1046,7 +1097,7 @@ function MCP() {
       const configWithName = configForBadge;
       const args = configWithName.args ? configWithName.args.join('%20') : '';
       const cmd = configWithName.command || '';
-      let gooseUrl = `https://block.github.io/goose/extension?cmd=${encodeURIComponent(cmd)}&arg=${encodeURIComponent(args)}&id=${encodeURIComponent(serverName)}&name=${encodeURIComponent(serverName)}&description=MCP%20Server%20for%20${encodeURIComponent(serverName)}`;
+      let gooseUrl = `https://block.github.io/goose/extension?cmd=${encodeURIComponent(cmd)}&arg=${encodeURIComponent(args)}&id=${encodeURIComponent(name)}&name=${encodeURIComponent(name)}&description=MCP%20Server%20for%20${encodeURIComponent(name)}`;
       gooseUrl = escapeUrlForMarkdown(gooseUrl);
       badges.push(`[![Install in Goose](https://block.github.io/goose/img/extension-install-dark.svg)](${gooseUrl})`);
     }
@@ -1055,16 +1106,18 @@ function MCP() {
       // Use LM Studio's official badge format from Playwright repository
       const configWithName = configForBadge;
       const base64Config = btoa(JSON.stringify(configWithName));
-      let lmstudioUrl = `https://lmstudio.ai/install-mcp?name=${encodeURIComponent(serverName)}&config=${base64Config}`;
+      let lmstudioUrl = `https://lmstudio.ai/install-mcp?name=${encodeURIComponent(name)}&config=${base64Config}`;
       lmstudioUrl = escapeUrlForMarkdown(lmstudioUrl);
-      badges.push(`[![Add MCP Server ${serverName} to LM Studio](https://files.lmstudio.ai/deeplink/mcp-install-light.svg)](${lmstudioUrl})`);
+      badges.push(`[![Add MCP Server ${name} to LM Studio](https://files.lmstudio.ai/deeplink/mcp-install-light.svg)](${lmstudioUrl})`);
     }
 
     return badges.join('\n');
   }
 
   const copyToClipboard = async () => {
-    const markdown = generateMarkdown();
+    const markdown = selectedServers.length
+      ? selectedServers.map(entry => `### ${entry.name}\n\n${generateMarkdown(entry)}`).join('\n\n')
+      : generateMarkdown();
     if (markdown) {
       await navigator.clipboard.writeText(markdown);
       setCopied(true);
@@ -1072,9 +1125,28 @@ function MCP() {
     }
   }
 
-  const generateReadmeContent = (): string => {
+  const formServerName = serverName;
+  const formGenerateConfig = generateConfig;
+  const formGenerateFullConfig = generateFullConfig;
+  const formGenerateCliCommand = generateCliCommand;
+  const formGenerateCopilotConfig = generateGitHubCopilotCodingAgentConfig;
+  const formGenerateCopilotCLIConfig = generateGitHubCopilotCLIConfig;
+  const generateReadmeForServer = (entry?: SelectedMCPConfigImportServer): string => {
+    const serverName = entry?.name ?? formServerName;
+    const generateConfig = (): MCPConfig => (entry?.config as MCPConfig | undefined) ?? formGenerateConfig();
+    const generateFullConfig = () => entry
+      ? { servers: { [entry.name]: entry.config }, inputs: entry.inputs }
+      : formGenerateFullConfig();
+    const getConfigForBadge = () => ({
+      ...generateConfig(),
+      ...(entry?.inputs.length ? { inputs: entry.inputs } : {})
+    });
+    const getInputsForBadge = () => generateFullConfig().inputs ?? [];
+    const generateCliCommand = (insiders: boolean) => formGenerateCliCommand(insiders, entry);
+    const generateGitHubCopilotCodingAgentConfig = () => formGenerateCopilotConfig(entry);
+    const generateGitHubCopilotCLIConfig = () => formGenerateCopilotCLIConfig(entry);
     if (!serverName) return '';
-    if (getCustomRootPropertiesResult().error) return '';
+    if (!entry && getCustomRootPropertiesResult().error) return '';
     
     const fullConfig = generateFullConfig();
     const jsonConfig = JSON.stringify(fullConfig, null, 2);
@@ -1087,7 +1159,7 @@ function MCP() {
     readmeContent += `Click one of the buttons below to install the MCP server in your preferred IDE:\n\n`;
     
     // Add badges
-    readmeContent += generateMarkdown() + '\n\n';
+    readmeContent += generateMarkdown(entry) + '\n\n';
     
     // Add manual installation section
     readmeContent += `### Manual Installation\n\n`;
@@ -1344,7 +1416,12 @@ function MCP() {
     readmeContent += `### Configuration Details\n\n`;
     readmeContent += `- **Server Name:** \`${serverName}\`\n`;
     
-    switch (configType) {
+    if (entry) {
+      readmeContent += `- **Type:** ${entry.config.url ? 'Remote HTTP Server' : 'Command'}\n`;
+      if (entry.config.url) readmeContent += `- **URL:** \`${entry.config.url}\`\n`;
+      if (entry.config.command) readmeContent += `- **Command:** \`${entry.config.command}\`\n`;
+      if (entry.config.args?.length) readmeContent += `- **Arguments:** \`${entry.config.args.join(' ')}\`\n`;
+    } else switch (configType) {
       case 'http':
         readmeContent += `- **Type:** Remote HTTP Server\n`;
         readmeContent += `- **URL:** \`${serverUrl}\`\n`;
@@ -1379,6 +1456,18 @@ function MCP() {
     return readmeContent;
   }
 
+  const selectedServers = importedConfig
+    ? selectedServerNames.flatMap(name => {
+        const entry = selectMCPConfigImportServer(importedConfig, name);
+        return entry ? [entry] : [];
+      })
+    : [];
+  const generateReadmeContent = () => selectedServers.length
+    ? `## Getting Started\n\n${selectedServers.map(entry =>
+        `### ${entry.name}\n\n${generateReadmeForServer(entry).replace(/^## Getting Started\n\n/, '').replace(/^(#{3,}) /gm, '#$1 ')}`
+      ).join('\n')}`
+    : generateReadmeForServer();
+
   const copyReadmeToClipboard = async () => {
     const readme = generateReadmeContent();
     if (readme) {
@@ -1389,7 +1478,9 @@ function MCP() {
   }
 
   const customRootPropertiesError = getCustomRootPropertiesResult().error
-  const markdown = customRootPropertiesError ? '' : generateMarkdown();
+  const markdown = selectedServers.length
+    ? selectedServers.map(entry => generateMarkdown(entry)).join('\n')
+    : customRootPropertiesError ? '' : generateMarkdown();
 
   return (
     <>
@@ -1404,7 +1495,7 @@ function MCP() {
       <div className={`${styles.mcpPage} mcp-page container`}>
 
       <div className="content">
-        <div className="form-section">
+        <div className={`${styles.contentPanel} form-section`}>
           <h2>Configure Your MCP Server</h2>
           
           <div className={styles.sectionSpacer}></div>
@@ -1448,6 +1539,19 @@ function MCP() {
               </button>
             </div>
             <small className="field-hint">Supports standard MCP configuration formats</small>
+            {importedConfig && (
+              <div className={styles.importSelection}>
+                <p>Previewing {selectedServerNames.length} imported {selectedServerNames.length === 1 ? 'server' : 'servers'}. Your form edits are preserved separately.</p>
+                <button type="button" className={styles.importBtn} onClick={() => {
+                  setPendingImport(importedConfig);
+                  setPendingServerNames(selectedServerNames);
+                }}>Select imported servers</button>
+                <button type="button" className={styles.importBtn} onClick={() => {
+                  setImportedConfig(null);
+                  setSelectedServerNames([]);
+                }}>Return to form</button>
+              </div>
+            )}
           </div>
           
           <div className="form-group">
@@ -1466,7 +1570,7 @@ function MCP() {
             <select
               id="configType"
               value={configType}
-              onChange={(e) => setConfigType(e.target.value as ConfigType)}
+              onChange={(e) => { setImportedArgs(null); setConfigType(e.target.value as ConfigType); }}
             >
               <option value="http">Remote HTTP Server</option>
               <option value="npx">NPX Package (Node.js)</option>
@@ -1499,7 +1603,7 @@ function MCP() {
                 type="text"
                 placeholder="@modelcontextprotocol/server-filesystem"
                 value={npxPackage}
-                onChange={(e) => setNpxPackage(e.target.value)}
+                onChange={(e) => { setImportedArgs(null); setNpxPackage(e.target.value); }}
               />
               <small className="field-hint">Example: @modelcontextprotocol/server-filesystem</small>
             </div>
@@ -1514,7 +1618,7 @@ function MCP() {
                   type="text"
                   placeholder="mcp-server-git"
                   value={uvxPackage}
-                  onChange={(e) => setUvxPackage(e.target.value)}
+                  onChange={(e) => { setImportedArgs(null); setUvxPackage(e.target.value); }}
                 />
                 <small className="field-hint">The script or entry point to run</small>
               </div>
@@ -1525,7 +1629,7 @@ function MCP() {
                   type="text"
                   placeholder="mcp-server-git"
                   value={uvxFrom}
-                  onChange={(e) => setUvxFrom(e.target.value)}
+                  onChange={(e) => { setImportedArgs(null); setUvxFrom(e.target.value); }}
                 />
                 <small className="field-hint">Use --from flag for PyPI package name if different</small>
               </div>
@@ -1540,7 +1644,7 @@ function MCP() {
                 type="text"
                 placeholder="Contoso.SampleMcpServer@0.0.1-beta"
                 value={dnxPackage}
-                onChange={(e) => setDnxPackage(e.target.value)}
+                onChange={(e) => { setImportedArgs(null); setDnxPackage(e.target.value); }}
               />
               <small className="field-hint">Example: Contoso.SampleMcpServer@0.0.1-beta or your-package@version</small>
             </div>
@@ -1554,7 +1658,7 @@ function MCP() {
                 type="text"
                 placeholder="your-username/your-image"
                 value={dockerImage}
-                onChange={(e) => setDockerImage(e.target.value)}
+                onChange={(e) => { setImportedArgs(null); setDockerImage(e.target.value); }}
               />
               <small className="field-hint">Full image name including tag (e.g., username/image:latest)</small>
             </div>
@@ -1580,7 +1684,7 @@ function MCP() {
                   type="text"
                   placeholder="path/to/server.js, --option"
                   value={localArgs}
-                  onChange={(e) => setLocalArgs(e.target.value)}
+                  onChange={(e) => { setImportedArgs(null); setLocalArgs(e.target.value); }}
                 />
                 <small className="field-hint">Command arguments separated by commas</small>
               </div>
@@ -2220,12 +2324,12 @@ function MCP() {
           </div>
         </div>
 
-        <div className="output-section">
+        <div className={`${styles.contentPanel} output-section`}>
           <h2>Generated Output</h2>
           
           <div className={styles.outputSectionSpacer}></div>
           
-          {markdown ? (
+          {markdown || selectedServers.length ? (
             <>
               <div className={styles.tabs}>
                 <button 
@@ -2242,22 +2346,28 @@ function MCP() {
                 </button>
               </div>
 
-              {activeTab === 'badges' ? (
+              {activeTab === 'badges' && selectedServers.length ? (
+                <>
+                  {selectedServers.map(entry => (
+                    <div className="preview" key={entry.name}>
+                      <h3>{entry.name}</h3>
+                      <div className="badge-preview">
+                        {renderBadgePreview(generateMarkdown(entry), entry.name)}
+                      </div>
+                      <pre><code>{generateMarkdown(entry)}</code></pre>
+                    </div>
+                  ))}
+                  <button className="copy-btn" onClick={copyToClipboard}>
+                    {copied ? '✓ Copied!' : '📋 Copy badges'}
+                  </button>
+                </>
+              ) : activeTab === 'badges' ? (
                 <>
                   <div className="preview">
                     <h3>Preview</h3>
-                    <div className="badge-preview" dangerouslySetInnerHTML={{ 
-                      __html: markdown
-                        .split('\n')
-                        .map(line => {
-                          const match = line.match(/\[!\[.*?\]\((.*?)\)\]\((.*?)\)/);
-                          if (match) {
-                            return `<a href="${match[2]}" target="_blank"><img src="${match[1]}" alt="badge"></a>`;
-                          }
-                          return '';
-                        })
-                        .join(' ')
-                    }} />
+                    <div className="badge-preview">
+                      {renderBadgePreview(markdown)}
+                    </div>
                   </div>
 
                   <div className="markdown-output">
@@ -2402,6 +2512,40 @@ function MCP() {
               >
                 Import
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {pendingImport && (
+        <div className={styles.modalOverlay} onClick={() => setPendingImport(null)}>
+          <div className={`${styles.modalContent} ${styles.selectionModal}`} role="dialog" aria-modal="true" aria-labelledby="select-servers-title" onClick={e => e.stopPropagation()}>
+            <div className={styles.modalHeader}>
+              <h3 id="select-servers-title">Select MCP servers</h3>
+              <button type="button" className={styles.modalCloseBtn} onClick={() => setPendingImport(null)} aria-label="Close">✕</button>
+            </div>
+            <div className={styles.modalBody}>
+              <p>Choose one or more servers to preview and include in your README.</p>
+              <div className={styles.serverChoices}>
+                {pendingImport.servers.map(server => (
+                  <label key={server.name}>
+                    <input type="checkbox" checked={pendingServerNames.includes(server.name)} onChange={e => {
+                      setPendingServerNames(current => e.target.checked
+                        ? [...current, server.name]
+                        : current.filter(name => name !== server.name));
+                    }} />
+                    <span>{server.name}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+            <div className={styles.modalFooter}>
+              <button type="button" className={styles.modalCancelBtn} onClick={() => setPendingImport(null)}>Cancel</button>
+              <button type="button" className={styles.modalImportBtn} disabled={!pendingServerNames.length} onClick={() => {
+                setImportedConfig(pendingImport);
+                setSelectedServerNames(pendingImport.servers.map(server => server.name).filter(name => pendingServerNames.includes(name)));
+                setPendingImport(null);
+              }}>Import selected</button>
             </div>
           </div>
         </div>

@@ -155,6 +155,7 @@
 
 .tabs {
   display: flex;
+  flex-wrap: wrap;
   gap: 0.5rem;
   margin-bottom: 1.5rem;
   padding: 0.25rem;
@@ -162,6 +163,11 @@
   border-radius: 10px;
   border: 1px solid var(--border-color);
   width: fit-content;
+  max-width: 100%;
+}
+
+.contentPanel {
+  min-width: 0;
 }
 
 .tab {
@@ -843,6 +849,47 @@
   margin: 0 0 1rem 0;
   color: var(--text-light);
   font-size: 0.9rem;
+}
+
+.serverChoices {
+  display: grid;
+  gap: 0.75rem;
+}
+
+.selectionModal,
+.selectionModal .modalBody {
+  min-height: 0;
+}
+
+.serverChoices label {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.85rem;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  color: var(--text-color);
+  overflow-wrap: anywhere;
+}
+
+.importSelection {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.importSelection p {
+  flex-basis: 100%;
+  color: var(--text-light);
+  margin: 0;
+}
+
+.modalImportBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+  transform: none;
 }
 
 .jsonTextarea {
