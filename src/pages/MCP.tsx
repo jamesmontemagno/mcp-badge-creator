@@ -2359,18 +2359,12 @@ function MCP() {
                 <>
                   <div className="preview">
                     <h3>Preview</h3>
-                    <div className="badge-preview" dangerouslySetInnerHTML={{ 
-                      __html: markdown
-                        .split('\n')
-                        .map(line => {
-                          const match = line.match(/\[!\[.*?\]\((.*?)\)\]\((.*?)\)/);
-                          if (match) {
-                            return `<a href="${match[2]}" target="_blank"><img src="${match[1]}" alt="badge"></a>`;
-                          }
-                          return '';
-                        })
-                        .join(' ')
-                    }} />
+                    <div className="badge-preview">
+                      {markdown.split('\n').map((line, index) => {
+                        const match = line.match(/\[!\[.*?\]\((.*?)\)\]\((.*?)\)/);
+                        return match ? <a key={index} href={match[2]} target="_blank" rel="noopener noreferrer"><img src={match[1]} alt="badge" /></a> : null;
+                      })}
+                    </div>
                   </div>
 
                   <div className="markdown-output">
